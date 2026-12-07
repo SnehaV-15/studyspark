@@ -1,246 +1,359 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+interface Message {
+  role: "user" | "assistant";
+  content: string;
+  sources?: string[];
+}
+
+interface UploadedDocument {
+  fileName: string;
+  chunksCreated: number;
+}
 
 export default function Home() {
-  const [notes, setNotes] = useState("");
-  const [summary, setSummary] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [documents, setDocuments] = useState<UploadedDocument[]>([]);
+  const [deleting, setDeleting] = useState<string | null>(null);
 
-  async function generateSummary() {
-    setSummary("");
+  async function loadDocuments() {
+    try {
+      const response = await fetch("/api/upload");
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to load documents.");
+      }
+
+      setDocuments(data.documents);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to load documents."
+      );
+    }
+  }
+
+  useEffect(() => {
+    loadDocuments();
+  }, []);
+
+  async function uploadDocument() {
+    if (!file) {
+      setError("Please select a PDF first.");
+      return;
+    }
+
+    setUploading(true);
     setError("");
-    setCopied(false);
-
-    if (!notes.trim()) {
-      setError("Please enter your study notes.");
-      return;
-    }
-
-    if (notes.length > 12000) {
-      setError("Notes cannot exceed 12,000 characters.");
-      return;
-    }
-
-    setLoading(true);
 
     try {
-      const response = await fetch("/api/summarize", {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Upload failed.");
+      }
+
+      await loadDocuments();
+
+      setFile(null);
+      setMessages([]);
+
+      setError("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to upload PDF."
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function deleteDocument(fileName: string) {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${fileName}"?`
+    );
+
+    if (!confirmed) return;
+
+    setDeleting(fileName);
+    setError("");
+
+    try {
+      const response = await fetch(
+        `/api/upload?fileName=${encodeURIComponent(fileName)}`,
+        { method: "DELETE" }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to delete document.");
+      }
+
+      await loadDocuments();
+      setMessages([]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to delete document."
+      );
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  async function askQuestion() {
+    if (!question.trim() || loading) return;
+
+    const userQuestion = question.trim();
+
+    setMessages((previous) => [
+      ...previous,
+      { role: "user", content: userQuestion },
+    ]);
+
+    setQuestion("");
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ notes }),
+        body: JSON.stringify({ question: userQuestion }),
       });
 
+      const data = await response.json();
+
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Unable to generate summary.");
+        throw new Error(data.error || "Unable to get an answer.");
       }
 
-      if (!response.body) {
-        throw new Error("Streaming is not supported by this response.");
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        const events = buffer.split("\n\n");
-        buffer = events.pop() || "";
-
-        for (const event of events) {
-          const line = event
-            .split("\n")
-            .find((item) => item.startsWith("data: "));
-
-          if (!line) continue;
-
-          const data = line.slice(6);
-
-          if (data === "[DONE]") continue;
-
-          const parsed = JSON.parse(data);
-
-          if (parsed.error) {
-            throw new Error(parsed.error);
-          }
-
-          if (parsed.text) {
-            setSummary((previous) => previous + parsed.text);
-          }
-        }
-      }
-
-      buffer += decoder.decode();
-
-      if (buffer.trim()) {
-        const line = buffer
-          .split("\n")
-          .find((item) => item.startsWith("data: "));
-
-        if (line) {
-          const data = line.slice(6);
-
-          if (data !== "[DONE]") {
-            const parsed = JSON.parse(data);
-
-            if (parsed.error) {
-              throw new Error(parsed.error);
-            }
-
-            if (parsed.text) {
-              setSummary((previous) => previous + parsed.text);
-            }
-          }
-        }
-      }
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          content: data.answer,
+          sources: data.sources,
+        },
+      ]);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong. Please try again."
+        err instanceof Error ? err.message : "Something went wrong."
       );
     } finally {
       setLoading(false);
     }
   }
 
-  async function copySummary() {
-    try {
-      await navigator.clipboard.writeText(summary);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError("Unable to copy summary. Please try again.");
-    }
-  }
-
-  function clearAll() {
-    setNotes("");
-    setSummary("");
-    setError("");
-    setCopied(false);
-  }
-
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
-      <nav className="flex items-center justify-between border-b bg-white px-8 py-5">
-        <h1 className="text-2xl font-bold text-indigo-600">
-          StudySpark ✨
-        </h1>
+    <main className="min-h-screen bg-slate-950 text-white">
+      <div className="mx-auto max-w-4xl px-5 py-12">
 
-        <span className="text-sm text-slate-500">
-          AI Study Notes Summarizer
-        </span>
-      </nav>
+        <header className="mb-10 text-center">
+          <div className="mb-3 text-4xl">📚</div>
+          <h1 className="text-4xl font-bold tracking-tight">
+            StudySpark RAG
+          </h1>
+          <p className="mt-3 text-slate-400">
+            Upload your study materials and ask questions
+            based on your documents.
+          </p>
+        </header>
 
-      <section className="mx-auto max-w-4xl px-6 py-16">
-        <div className="mb-10 text-center">
-          <h2 className="text-4xl font-bold tracking-tight">
-            Turn your notes into
-            <span className="text-indigo-600"> clear summaries.</span>
+        {/* Upload Section */}
+        <section className="mb-8 rounded-2xl border border-slate-700 bg-slate-900 p-6">
+          <h2 className="mb-4 text-xl font-semibold">
+            Upload Study Document
           </h2>
 
-          <p className="mt-4 text-slate-500">
-            Paste your study notes and let AI organize the important
-            information for you.
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <label className="mb-3 block font-semibold">
-            Paste your study notes
-          </label>
-
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Paste your study notes here..."
-            maxLength={12000}
-            disabled={loading}
-            className="h-64 w-full resize-y rounded-xl border border-slate-200 p-4 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50"
+          <input
+            type="file"
+            accept=".pdf,application/pdf"
+            onChange={(event) => {
+              setFile(event.target.files?.[0] || null);
+              setError("");
+            }}
+            className="block w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-800 p-3 text-sm text-slate-300"
           />
 
-          <div className="mt-2 flex justify-between text-sm text-slate-400">
-            <span>Maximum 12,000 characters</span>
-            <span>{notes.length}/12000</span>
-          </div>
-
-          <button
-            onClick={generateSummary}
-            disabled={loading || !notes.trim()}
-            className="mt-6 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {loading ? "Generating Summary..." : "Generate Summary ✨"}
-          </button>
-
-          <button
-            onClick={clearAll}
-            disabled={loading || (!notes && !summary && !error)}
-            className="mt-3 w-full rounded-xl border border-slate-200 py-3 font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Clear All
-          </button>
-
-          {error && (
-            <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
-              {error}
+          {file && (
+            <p className="mt-3 text-sm text-slate-400">
+              Selected: {file.name}
             </p>
           )}
-        </div>
 
-        {(summary || loading) && (
-          <div className="mt-8 rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-xl font-bold text-indigo-600">
-                Your Summary ✨
-              </h3>
+          <button
+            onClick={uploadDocument}
+            disabled={!file || uploading}
+            className="mt-4 w-full rounded-lg bg-indigo-600 px-5 py-3 font-semibold transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {uploading ? "Processing Document..." : "Upload PDF"}
+          </button>
+        </section>
 
-              {summary && !loading && (
-                <button
-                  onClick={copySummary}
-                  className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-indigo-600 transition hover:bg-indigo-50"
+        {/* Uploaded Documents */}
+        <section className="mb-8 rounded-2xl border border-slate-700 bg-slate-900 p-6">
+          <div className="mb-5 flex items-center justify-between">
+            <h2 className="text-xl font-semibold">
+              My Uploaded Documents
+            </h2>
+            <span className="rounded-full bg-indigo-600/20 px-3 py-1 text-sm text-indigo-300">
+              {documents.length} PDFs
+            </span>
+          </div>
+
+          {documents.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-500">
+              No documents uploaded yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {documents.map((document) => (
+                <div
+                  key={document.fileName}
+                  className="flex flex-col gap-3 rounded-xl border border-slate-700 bg-slate-800 p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  {copied ? "Copied!" : "Copy Summary"}
-                </button>
-              )}
-            </div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="text-2xl">📄</span>
+                    <div className="min-w-0">
+                      <p className="break-all text-sm font-medium text-white">
+                        {document.fileName}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {document.chunksCreated} chunks processed
+                      </p>
+                    </div>
+                  </div>
 
-            {summary ? (
-              <div className="whitespace-pre-wrap leading-7 text-slate-700">
-                {summary}
-              </div>
-            ) : (
-              <div className="flex items-center gap-3 text-slate-400">
-                <span className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
-                <p>Preparing your summary...</p>
-              </div>
+                  <button
+                    onClick={() => deleteDocument(document.fileName)}
+                    disabled={deleting !== null}
+                    className="rounded-lg border border-red-500/30 px-4 py-2 text-sm font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {deleting === document.fileName
+                      ? "Deleting..."
+                      : "Delete"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Chat Section */}
+        <section className="rounded-2xl border border-slate-700 bg-slate-900 p-6">
+          <h2 className="mb-4 text-xl font-semibold">
+            Ask Your Documents
+          </h2>
+
+          <div className="mb-5 min-h-48 space-y-4">
+            {messages.length === 0 && (
+              <p className="py-12 text-center text-slate-500">
+                Upload a PDF to get started with your questions.
+              </p>
             )}
+
+            {messages.map((message, index) => (
+              <div
+                key={index}
+                className={`rounded-xl p-4 ${
+                  message.role === "user"
+                    ? "ml-8 bg-indigo-600/20"
+                    : "mr-8 bg-slate-800"
+                }`}
+              >
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  {message.role === "user" ? "You" : "StudySpark"}
+                </p>
+
+                <p className="whitespace-pre-wrap text-sm leading-7">
+                  {message.content}
+                </p>
+
+                {message.sources && message.sources.length > 0 && (
+                  <div className="mt-4 border-t border-slate-700 pt-3">
+                    <p className="mb-1 text-xs font-semibold text-slate-400">
+                      Source documents
+                    </p>
+                    {message.sources.map((source, i) => (
+                      <p key={i} className="text-xs text-indigo-300">
+                        • {source}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
 
             {loading && (
-              <span className="mt-3 inline-block animate-pulse text-sm text-indigo-500">
-                AI is writing...
-              </span>
+              <div className="rounded-xl bg-slate-800 p-4 text-sm text-indigo-300">
+                StudySpark is searching your documents and preparing an answer...
+              </div>
             )}
           </div>
-        )}
-      </section>
 
-      <footer className="py-8 text-center text-sm text-slate-400">
-        StudySpark · Learn smarter, not harder.
-      </footer>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <input
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  askQuestion();
+                }
+              }}
+              placeholder="Ask a question about your uploaded PDFs..."
+              maxLength={2000}
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white outline-none focus:border-indigo-500"
+            />
+
+            <button
+              onClick={askQuestion}
+              disabled={
+                documents.length === 0 || !question.trim() || loading
+              }
+              className="rounded-lg bg-indigo-600 px-6 py-3 font-semibold hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Ask
+            </button>
+          </div>
+
+          {documents.length === 0 && (
+            <p className="mt-3 text-xs text-slate-500">
+              Upload a document before asking questions.
+            </p>
+          )}
+        </section>
+
+        {error && (
+          <div className="mt-5 rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+
+        <footer className="mt-10 text-center text-sm text-slate-500">
+          Powered by Groq, Transformers.js and RAG
+        </footer>
+
+      </div>
     </main>
   );
 }

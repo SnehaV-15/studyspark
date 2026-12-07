@@ -42,3 +42,9 @@ node_modules/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local document storage and generated reports
+/data/
+audit-report.json
+
+lib/test-embeddings.ts
