@@ -284,7 +284,7 @@ export default function Home() {
                   {message.role === "user" ? "You" : "StudySpark"}
                 </p>
 
-                <div className="prose prose-invert prose-sm max-w-none leading-7">
+               <div className="text-sm leading-7 text-slate-100 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:font-semibold [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:mb-1 [&_strong]:font-bold [&_hr]:my-4 [&_hr]:border-slate-700">
   <ReactMarkdown>{message.content}</ReactMarkdown>
 </div>
 
