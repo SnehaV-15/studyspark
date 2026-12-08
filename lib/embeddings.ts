@@ -10,6 +10,8 @@ type EmbeddingPipeline = (
 ) => Promise<{ data: Float32Array | number[] }>;
 
 // Use Vercel's writable temporary directory for model caching.
+env.useBrowserCache = false;
+env.useFSCache = true;
 env.cacheDir = "/tmp/transformers-cache";
 
 let extractor: EmbeddingPipeline | null = null;

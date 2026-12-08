@@ -38,7 +38,7 @@ RULES:
    "I couldn't find this information in the uploaded documents."
 4. Explain concepts in simple, student-friendly language.
 5. Organize answers using headings or bullet points when appropriate.
-6. Mention the source document when providing an answer.
+6. Do not repeatedly mention source filenames or source numbers inside the answer. Source documents will be displayed separately by the application.
 7. Be accurate and relevant. Avoid unnecessary information.
 8. If the context is incomplete, do not guess missing details.
 
