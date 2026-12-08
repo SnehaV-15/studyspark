@@ -1,4 +1,3 @@
-
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
@@ -9,6 +8,12 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
 
   serverExternalPackages: ["pdf-parse"],
+
+  outputFileTracingIncludes: {
+    "/api/*": [
+      "./node_modules/onnxruntime-node/bin/napi-v3/linux/x64/**/*",
+    ],
+  },
 
   turbopack: {
     rules: {
