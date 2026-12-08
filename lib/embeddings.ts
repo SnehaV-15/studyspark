@@ -1,5 +1,5 @@
 
-import { pipeline } from "@huggingface/transformers";
+import { pipeline, env } from "@huggingface/transformers";
 
 type EmbeddingPipeline = (
   text: string,
@@ -8,6 +8,9 @@ type EmbeddingPipeline = (
     normalize: boolean;
   }
 ) => Promise<{ data: Float32Array | number[] }>;
+
+// Use Vercel's writable temporary directory for model caching.
+env.cacheDir = "/tmp/transformers-cache";
 
 let extractor: EmbeddingPipeline | null = null;
 
